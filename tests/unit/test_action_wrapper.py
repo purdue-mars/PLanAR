@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from agenticlab.core.execution import ActionWrapper
 from agenticlab.core.hardware import MockGripper, MockRobotArm
@@ -197,3 +198,19 @@ def test_move_pure_translation_preserves_current_orientation():
     T_world_tcp = _move_commands(robot)[0]["T_world_tcp"]
     np.testing.assert_allclose(T_world_tcp[:3, :3], current_rotation)
     np.testing.assert_allclose(T_world_tcp[:3, 3], [0.6, 0.6, 0.7])
+
+
+@pytest.mark.parametrize(
+    "blocked, primitive, expected_moves",
+    [("open", "pick", 0), ("close", "pick", 2), ("open", "place", 3)],
+)
+def test_gripper_failure_stops_the_sequence(
+    monkeypatch, blocked, primitive, expected_moves
+):
+    wrapper, robot, gripper, _ = _wrapper()
+    monkeypatch.setattr(gripper, blocked, lambda **_: False)
+
+    with pytest.raises(RuntimeError, match="Gripper"):
+        getattr(wrapper, primitive)(np.eye(4))
+
+    assert len(robot.commands) == expected_moves
