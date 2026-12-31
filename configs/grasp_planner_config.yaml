@@ -13,6 +13,8 @@ GraspPlanner:
   # vlm_model_name: "molmo_local:allenai/Molmo-7B-D-0924"
   output_dir: "output/grasp_planner_results"
   graspnet_cfg_path: "configs/graspnet_config.yaml"
+  # GraspNet runs on the local GPU unless this is set. See docs/graspnet_server.md.
+  graspnet_server_url: null  # e.g. "http://127.0.0.1:8010"
   camera_cfg_path: "configs/camera_config.yaml"
-  visualize_grasp: True # visualize graspnet results in point cloud
+  visualize_grasp: True # show each grasp in 3D and wait until the window is closed
   use_vlm_for_grasp_evaluation: True

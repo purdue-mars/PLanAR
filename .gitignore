@@ -34,3 +34,7 @@ MIGRATION_AUDIT.md
 # Output
 output/
 logs/
+
+# GraspNet: noncommercial license, must not be redistributed here
+third_party/graspness_unofficial/
+data/checkpoints/

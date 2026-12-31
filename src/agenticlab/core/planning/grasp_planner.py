@@ -1,8 +1,8 @@
 """Grasp planning: GraspNet candidate generation + optional VLM evaluation.
 
-The GraspNet backend (and its torch/open3d dependencies) is loaded lazily,
-so this module can be imported and the VLM-evaluation path exercised without
-the heavy perception stack installed.
+GraspNet runs on the local GPU by default, or on a remote server if
+``graspnet_server_url`` is set. It is loaded on first use, so this module can be
+imported without the heavy perception stack installed.
 """
 
 import json
@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 import yaml
@@ -21,6 +21,17 @@ from agenticlab.core.llm import BaseLLMClient
 from agenticlab.core.paths import output_path, resolve_repo_path
 
 logger = logging.getLogger(__name__)
+
+
+def mask_from_bbox(bbox: Sequence[float], shape, margin: int = 10) -> np.ndarray:
+    """Return a boolean mask of ``[x1, y1, x2, y2]`` grown by ``margin`` pixels."""
+    x1, y1, x2, y2 = (int(value) for value in bbox)
+    mask = np.zeros(shape, dtype=bool)
+    mask[
+        max(0, y1 - margin) : max(0, y2 + margin + 1),
+        max(0, x1 - margin) : max(0, x2 + margin + 1),
+    ] = True
+    return mask
 
 
 class GraspPlanner:
@@ -75,6 +86,8 @@ class GraspPlanner:
             self.cfg.get("camera_cfg_path", "configs/camera_config.yaml")
         )
 
+        self._grasp_backend = None
+
         base_output_dir = self.cfg.get("output_dir", "output/grasp_planner")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.session_output_dir = str(
@@ -113,30 +126,16 @@ class GraspPlanner:
         grasp_max_width=None,
     ) -> GraspPose:
         """Generate a grasp candidate and (optionally) evaluate it with a VLM."""
-        logger.info("Generating grasp candidate...")
-        color = np.array(color)[:, :, :3]
-        depth = depth.astype(np.uint16)
-        if which_camera == "RealSense":
-            logger.info("Using wrist camera view for grasp planning")
-            grasp_pose = self._generate_grasp_candidate(
-                color,
-                depth,
-                obj_mask,
-                which_camera,
-                cur_eef_pose,
-                angle_range=angle_range,
-                grasp_max_width=grasp_max_width,
-            )
-        else:
-            logger.info("Using Kinect camera view for grasp planning")
-            grasp_pose = self._generate_grasp_candidate(
-                color,
-                depth,
-                obj_mask,
-                which_camera,
-                angle_range=angle_range,
-                grasp_max_width=grasp_max_width,
-            )
+        logger.info("Generating grasp candidate with %s...", which_camera)
+        grasp_pose = self._generate_grasp_candidate(
+            np.array(color)[:, :, :3],
+            depth,
+            obj_mask,
+            which_camera,
+            cur_eef_pose=cur_eef_pose,
+            angle_range=angle_range,
+            grasp_max_width=grasp_max_width,
+        )
         if self.use_evaluation:
             logger.info("Evaluating grasp candidate with VLM...")
             grasp_pose.evaluation = self.evaluate_grasp(
@@ -146,72 +145,60 @@ class GraspPlanner:
             )
         return grasp_pose
 
-    def _get_graspnet_wrapper(self, which_camera: str, grasp_max_width=None):
-        """Lazily import and construct the GraspNet backend.
+    def _get_grasp_backend(self):
+        """Create the GraspNet backend on first use, then keep it loaded."""
+        if self._grasp_backend is None:
+            server_url = self.cfg.get("graspnet_server_url")
+            if server_url:
+                from agenticlab.core.perception.graspnet_http import GraspNetClient
 
-        Kept lazy so that importing this module does not require torch/open3d.
-        """
-        try:
-            from agenticlab.core.perception.graspnet_wrapper import (  # noqa: WPS433
-                GraspNetWrapper,
-            )
-        except ImportError as e:
-            raise ImportError(
-                "GraspNet backend is not available. It has not been migrated "
-                "yet or its dependencies (torch/open3d/graspnet) are missing."
-            ) from e
-        if self.graspnet_cfg is None or self.camera_cfg is None:
-            raise RuntimeError(
-                "graspnet_cfg_path / camera_cfg_path must point to existing "
-                "YAML files to run grasp candidate generation."
-            )
-        return GraspNetWrapper(
-            self.graspnet_cfg,
-            self.camera_cfg,
-            which_camera,
-            self.session_output_dir,
-            grasp_max_width=grasp_max_width,
-        )
+                self._grasp_backend = GraspNetClient(server_url)
+            else:
+                from agenticlab.core.perception.graspnet_wrapper import GraspNetWrapper
+
+                if self.graspnet_cfg is None:
+                    raise RuntimeError("graspnet_cfg_path does not exist.")
+                self._grasp_backend = GraspNetWrapper(self.graspnet_cfg)
+        return self._grasp_backend
 
     def _generate_grasp_candidate(
         self,
-        color,
-        depth,
+        color: np.ndarray,
+        depth: np.ndarray,
         obj_mask: np.ndarray,
-        which_camera,
+        which_camera: str,
         cur_eef_pose=None,
         angle_range=None,
         grasp_max_width=None,
     ) -> GraspPose:
         """Use GraspNet to generate a grasp candidate."""
-        visualize_grasp = self.cfg.get("visualize_grasp", True)
-        graspnet_wrapper = self._get_graspnet_wrapper(
-            which_camera, grasp_max_width=grasp_max_width
-        )
-        workspace_mask = graspnet_wrapper.generate_mask_from_bbox(
-            obj_mask[:2], obj_mask[2:]
-        )
-        translation, rotation_matrix, width = graspnet_wrapper.run_grasp_inference(
+        if self.camera_cfg is None:
+            raise RuntimeError("camera_cfg_path does not exist.")
+        show_window = self.cfg.get("visualize_grasp", True)
+        translation, rotation, width, image = self._get_grasp_backend().predict(
             color,
             depth,
-            workspace_mask,
-            show_window=visualize_grasp,
+            mask_from_bbox(obj_mask, depth.shape),
+            self.camera_cfg[which_camera],
+            which_camera,
             cur_eef_pose=cur_eef_pose,
             angle_range=angle_range,
+            grasp_max_width=grasp_max_width,
+            render=self.use_evaluation or show_window,
+            show_window=show_window,
         )
-        result_visualization_path = graspnet_wrapper.get_grasp_result_path()
+        visualization_path = None
+        if image is not None:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            visualization_path = os.path.join(
+                self.session_output_dir, f"grasp_viz_{timestamp}.png"
+            )
+            Image.fromarray(image).save(visualization_path)
         return GraspPose(
-            translation=(
-                translation.tolist() if hasattr(translation, "tolist") else translation
-            ),
-            rotation=(
-                rotation_matrix.tolist()
-                if hasattr(rotation_matrix, "tolist")
-                else rotation_matrix
-            ),
-            width=float(width),
-            evaluation=None,
-            visualization_path=result_visualization_path,
+            translation=translation.tolist(),
+            rotation=rotation.tolist(),
+            width=width,
+            visualization_path=visualization_path,
         )
 
     def evaluate_grasp(
