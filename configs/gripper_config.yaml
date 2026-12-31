@@ -1,0 +1,13 @@
+# Dynamixel XM430-W350. Re-measure the angles for your own gripper.
+gripper:
+  port: "/dev/ttyUSB0"
+  baudrate: 1000000
+  motor_id: 9
+  max_angle: 180.0  # open, degrees
+  min_angle: 105.0  # closed, degrees
+  driven_mode: 5  # current-based position control
+  current_limit: 500  # raw register units, about 2.69 mA each
+  pid:
+    kp: 600
+    ki: 0
+    kd: 1000
