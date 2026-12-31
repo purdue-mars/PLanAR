@@ -109,6 +109,11 @@ class ActionWrapper:
         if not succeeded:
             raise RuntimeError("Robot failed to execute move_pose.")
 
+    @staticmethod
+    def _check_gripper(succeeded: bool) -> None:
+        if not succeeded:
+            raise RuntimeError("Gripper failed to execute the command.")
+
     def _world_camera(
         self, T_world_tcp_current: Optional[np.ndarray] = None
     ) -> np.ndarray:
@@ -183,10 +188,10 @@ class ActionWrapper:
             T_world_tcp_current,
         )
 
-        self.gripper.open()
+        self._check_gripper(self.gripper.open())
         self._move_robot(T_world_tcp_approach)
         self._move_robot(T_world_tcp_grasp)
-        self.gripper.close()
+        self._check_gripper(self.gripper.close())
         if retreat:
             self._move_robot(T_world_tcp_approach)
 
@@ -300,7 +305,7 @@ class ActionWrapper:
         self._move_robot(T_world_tcp_clearance)
         self._move_robot(T_world_tcp_xy)
         self._move_robot(T_world_place)
-        self.gripper.open(slight_open=slight_open)
+        self._check_gripper(self.gripper.open(slight_open=slight_open))
 
         T_world_tcp_retreat = T_world_place.copy()
         T_world_tcp_retreat[2, 3] += retract_distance
@@ -318,7 +323,7 @@ class ActionWrapper:
 
     def reset(self) -> None:
         self.move_to_home()
-        self.gripper.open()
+        self._check_gripper(self.gripper.open())
 
     def shutdown(self) -> None:
         """Release injected hardware resources."""

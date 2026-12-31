@@ -25,6 +25,11 @@ hardware = [
     "ur_rtde",
     "dynamixel_sdk",
     "open3d",
+    "pyrealsense2",
+]
+# Needs the Azure Kinect SDK installed first.
+kinect = [
+    "pyk4a",
 ]
 local-model = [
     "torch>=2.4.0",
