@@ -202,6 +202,8 @@ def pixel_to_camera_point(
         )
 
     depth_meters = float(depth_map[y, x]) / factor_depth
+    if depth_meters <= 0.0:
+        raise ValueError(f"No depth at pixel ({x}, {y}).")
     fx, fy = intrinsics[0, 0], intrinsics[1, 1]
     cx, cy = intrinsics[0, 2], intrinsics[1, 2]
     if fx == 0.0 or fy == 0.0:

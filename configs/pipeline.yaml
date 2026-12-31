@@ -1,20 +1,11 @@
-paths:
-  output_dir: output
-
+# One LLM serves the task parser, detector, grasp evaluation, and checker.
+# API keys are read from the variables named in llm_interface_config.yaml.
 llm:
-  provider: gemini
-  model: gemini-3-flash-preview
+  provider: claude
+  model: claude-opus-5-6
 
-planning:
-  task_parser:
-    config_path: configs/task_parser_config.yaml
-    prompt_path: configs/prompts/task_parser_nl.txt
-
-  action_checker:
-    config_path: configs/action_checker_config.yaml
-    precondition_prompt: configs/prompts/precondition_check.txt
-    effect_prompt: configs/prompts/effect_check.txt
-
-perception:
-  obj_detector:
-    config_path: configs/obj_detector_config.yaml
+execution:
+  which_camera: Kinect  # Kinect = fixed scene camera, RealSense = wrist camera
+  max_replans: 5
+  max_retries: 2  # attempts per action before replanning
+  settle_time: 5.0  # seconds to wait at home before taking the next picture

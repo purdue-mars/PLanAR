@@ -35,6 +35,9 @@ MIGRATION_AUDIT.md
 output/
 logs/
 
+# Fast Downward: built locally
+third_party/downward/
+
 # GraspNet: noncommercial license, must not be redistributed here
 third_party/graspness_unofficial/
 data/checkpoints/

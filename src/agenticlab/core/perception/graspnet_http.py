@@ -18,7 +18,11 @@ import numpy as np
 import yaml
 
 from agenticlab.core.paths import resolve_repo_path
-from agenticlab.core.perception.graspnet_wrapper import GraspNetWrapper, GraspResult
+from agenticlab.core.perception.graspnet_wrapper import (
+    GraspNetWrapper,
+    GraspResult,
+    NoGraspError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +83,8 @@ class GraspNetClient:
                 result = _unpack(response.read())
         except urllib.error.HTTPError as e:
             message = e.read().decode("utf-8", "replace")
-            raise RuntimeError(f"GraspNet server: {message}") from e
+            error = NoGraspError if e.code == 422 else RuntimeError
+            raise error(f"GraspNet server: {message}") from e
         return (
             result["translation"],
             result["rotation"],
@@ -118,6 +123,8 @@ def make_server(backend, host: str, port: int) -> HTTPServer:
                 if image is not None:
                     result["image"] = image
                 status, body = 200, _pack(**result)
+            except NoGraspError as e:
+                status, body = 422, str(e).encode()
             except Exception as e:
                 logger.exception("Grasp request failed")
                 status, body = 500, f"{type(e).__name__}: {e}".encode()

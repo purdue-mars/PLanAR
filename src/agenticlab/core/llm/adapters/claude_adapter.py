@@ -21,7 +21,7 @@ class ClaudeAdapter(BaseLLMClient):
             raise ValueError("Invalid configuration for ClaudeAdapter")
 
         self.client = anthropic.Anthropic(api_key=self.api_key)
-        self.max_tokens = config.get("max_tokens", 4096)
+        self.max_tokens = config.get("max_tokens", 16000)
 
         # Set up token counter CSV path
         self.project_root = Path(__file__).resolve().parents[3]
@@ -71,8 +71,10 @@ class ClaudeAdapter(BaseLLMClient):
         )
         self._log_token_count(total_tokens)
 
-        # Extract text content from response
-        content = response.content[0].text if response.content else ""
+        if response.stop_reason not in ("end_turn", "stop_sequence"):
+            raise RuntimeError(f"Claude stopped early: {response.stop_reason}")
+        # Thinking blocks can come before the text.
+        content = "".join(b.text for b in response.content if b.type == "text")
 
         try:
             result = parse_json_response(content)
@@ -105,18 +107,12 @@ class ClaudeAdapter(BaseLLMClient):
                     # Encode image to base64
                     base64_image = encode_image(img)
 
-                    # Determine image media type (default to PNG)
-                    image_format = img.format.lower() if img.format else "png"
-                    if image_format == "jpg":
-                        image_format = "jpeg"
-                    media_type = f"image/{image_format}"
-
                     content.append(
                         {
                             "type": "image",
                             "source": {
                                 "type": "base64",
-                                "media_type": media_type,
+                                "media_type": "image/png",  # set by encode_image
                                 "data": base64_image,
                             },
                         }

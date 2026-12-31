@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 GraspResult = Tuple[np.ndarray, np.ndarray, float, Optional[np.ndarray]]
 
 
+class NoGraspError(RuntimeError):
+    """This view gives no usable grasp; another picture might."""
+
+
 def masked_points(depth: np.ndarray, mask: np.ndarray, camera_cfg: Dict) -> np.ndarray:
     """Back-project the masked depth pixels to camera-frame points in meters."""
     rows, cols = np.nonzero(mask)
@@ -37,15 +41,17 @@ def select_grasp(
     """Return the index of the best-scoring grasp approaching within ``angle_range``.
 
     The angle is 0 degrees for a straight-down approach and -180 for straight up.
-    If no grasp is in range, return the one closest to the middle of the range.
+    Raises NoGraspError if none is in range.
     """
     approach_z = (R_world_camera @ rotations)[:, 2, 0]
     angles = np.degrees(np.arccos(np.clip(approach_z, -1.0, 1.0))) - 180.0
     low, high = angle_range
     in_range = (low <= angles) & (angles <= high)
     if not in_range.any():
-        logger.warning("No grasp within [%s, %s] degrees; using the closest", low, high)
-        return int(np.argmin(np.abs(angles - (low + high) / 2)))
+        raise NoGraspError(
+            f"No grasp within [{low}, {high}] degrees of straight down; "
+            f"the closest is {angles[np.argmin(np.abs(angles - (low + high) / 2))]:.0f}."
+        )
     return int(np.argmax(np.where(in_range, scores, -np.inf)))
 
 
@@ -127,7 +133,7 @@ class GraspNetWrapper:
 
         mask = (workspace_mask > 0) & (depth > 0)
         if not mask.any():
-            raise RuntimeError("No valid depth inside the target region.")
+            raise NoGraspError("No valid depth inside the target region.")
         points = masked_points(depth, mask, camera_cfg)
         num_point = self.cfg["num_point"]
         if len(points) >= num_point:
@@ -145,7 +151,7 @@ class GraspNetWrapper:
         if self.cfg["collision_thresh"] > 0:
             grasps = grasps[~self._collisions(grasps, sampled)]
         if len(grasps) == 0:
-            raise RuntimeError("No collision-free grasp found.")
+            raise NoGraspError("No collision-free grasp found.")
 
         # First 50 in network order, not score order, as in the paper experiments.
         grasps = grasps[:50]
@@ -156,7 +162,10 @@ class GraspNetWrapper:
             image = self._render(
                 grasps[best], points, color[mask] / 255.0, which_camera, show_window
             )
-        return grasps[best, 13:16], rotations[best], float(grasps[best, 1]), image
+        translation = grasps[best, 13:16]
+        if self.cfg["tcp_at_fingertips"]:
+            translation = translation + grasps[best, 3] * rotations[best][:, 0]
+        return translation, rotations[best], float(grasps[best, 1]), image
 
     def _infer(self, points: np.ndarray) -> np.ndarray:
         import torch

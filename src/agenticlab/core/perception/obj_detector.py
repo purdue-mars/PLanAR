@@ -499,17 +499,18 @@ class ObjectDetector:
         )
 
     def _detect_vlm(self, image: Image, query: str) -> DetectionResult:
-        with open(self.prompt_path, "r") as f:
-            prompt = f.read().format(
-                object=query if query != "all" else "all objects in the scene"
-            )
+        prompt_file = resolve_repo_path(self.prompt_path, must_exist=True)
+        prompt = prompt_file.read_text(encoding="utf-8").format(
+            object=query if query != "all" else "all objects in the scene"
+        )
 
         result = self._call_llm(prompt, image)
 
-        # Check if using Gemini model
-        is_gemini = "gemini" in self.vlm_model.lower()
-        is_robotics = "robotics" in self.vlm_model.lower()
-        is_qwen3 = "qwen3" in self.vlm_model.lower()
+        # Gemini and Qwen3 return coordinates scaled to 0-1000; the others use pixels.
+        model_name = self.llm_client.model_name.lower()
+        is_gemini = "gemini" in model_name
+        is_robotics = "robotics" in model_name
+        is_qwen3 = "qwen3" in model_name
 
         # Get image dimensions
         width, height = image.size
@@ -591,8 +592,17 @@ class ObjectDetector:
                 for obj in result.get("objects", [])
             ]
 
+        objects = [obj for obj in objects if len(obj["bbox"] or []) == 4]
+        for obj in objects:
+            if len(obj["center_point"] or []) != 2:
+                x1, y1, x2, y2 = obj["bbox"]
+                obj["center_point"] = [(x1 + x2) // 2, (y1 + y2) // 2]
+
         return DetectionResult(
-            success=True, objects=objects, image_shape=image_shape, raw_output=result
+            success=bool(objects),
+            objects=objects,
+            image_shape=image_shape,
+            raw_output=result,
         )
 
     def save_detection(

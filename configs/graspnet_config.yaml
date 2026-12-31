@@ -4,12 +4,17 @@ Graspnet:
   checkpoint_path_realsense: "data/checkpoints/minkuresunet_realsense.tar"
   num_point: 15000
   voxel_size: 0.005  # m, network input
-  angle_threshold: 15  # degrees from a straight-down approach
+  angle_threshold: 15  # degrees from straight down; steeper grasps are refused
 
   # Gripper size in meters. Measure these for your own gripper.
   grasp_max_width: 0.09  # values above 0.1 have no effect
   finger_width: 0.02
   finger_length: 0.07
+
+  # GraspNet returns a point on the object surface plus how far the fingertips
+  # should go past it (up to 0.04 m). Set true if your robot's TCP is at the
+  # fingertips. The paper setup ran with false.
+  tcp_at_fingertips: false
 
   # Collision check
   voxel_size_cd: 0.01  # m

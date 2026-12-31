@@ -113,7 +113,7 @@ def test_plan_placing_point_reflection_adjust_then_success(tmp_path):
     planner = _make_planner(llm, tmp_path)
 
     image = Image.new("RGB", (64, 64), color=(0, 0, 0))
-    depth = np.zeros((64, 64), dtype=np.uint16)
+    depth = np.full((64, 64), 1000, dtype=np.uint16)
 
     placing_point = planner.plan_placing_point(
         image=image,
