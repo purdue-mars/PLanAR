@@ -12,6 +12,7 @@ from agenticlab.core.perception import graspnet_wrapper
 from agenticlab.core.perception.graspnet_http import GraspNetClient, make_server
 from agenticlab.core.perception.graspnet_wrapper import (
     GraspNetWrapper,
+    NoGraspError,
     masked_points,
     select_grasp,
 )
@@ -50,7 +51,8 @@ def test_select_grasp():
     rotations = np.stack([tilted(d) for d in (40, 10, 5)])
     scores = np.array([0.9, 0.8, 0.3])
     assert select_grasp(scores, rotations, np.eye(3), (-15, 15)) == 1
-    assert select_grasp(scores, rotations, np.eye(3), (-2, 2)) == 2
+    with pytest.raises(NoGraspError, match="closest is -5"):
+        select_grasp(scores, rotations, np.eye(3), (-2, 2))
     # Tilting the camera by 40 degrees makes the first grasp the vertical one.
     R_world_camera = Rotation.from_euler("y", 40, degrees=True).as_matrix()
     assert select_grasp(scores, rotations, R_world_camera, (-2, 2)) == 0
@@ -78,6 +80,10 @@ def test_predict_skips_collisions_and_limits_width(wrapper):
     np.testing.assert_allclose(rotation, tilted(5))
     assert width == 0.09
     assert image is None
+
+    wrapper.cfg["tcp_at_fingertips"] = True  # moves along the approach axis
+    deeper = wrapper.predict(COLOR, DEPTH, MASK, CAMERA, "Kinect", render=False)[0]
+    np.testing.assert_allclose(deeper - translation, 0.02 * tilted(5)[:, 0])
 
 
 def test_predict_errors(wrapper, monkeypatch):
@@ -111,7 +117,7 @@ def test_http_round_trip_matches_local(wrapper):
         for expected, actual in zip(local, remote):
             np.testing.assert_array_equal(actual, expected)
         assert client.predict(*args, **kwargs, render=False)[3] is None
-        with pytest.raises(RuntimeError, match="No valid depth"):
+        with pytest.raises(NoGraspError, match="No valid depth"):
             client.predict(COLOR, DEPTH * 0, MASK, CAMERA, "Kinect")
     finally:
         server.shutdown()

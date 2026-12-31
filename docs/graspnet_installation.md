@@ -135,7 +135,7 @@ print("translation:", translation, "width:", width)
 PY
 ```
 
-It should print a translation in meters, with the last value around 0.55 to 0.6. `No collision-free grasp found` means the installation works but this simple scene gave no usable grasp; try a real image instead.
+It should print a translation in meters, with the last value around 0.55 to 0.6. `NoGraspError` means the installation works but this simple scene gave no usable grasp; try a real image instead.
 
 When everything works, save the exact versions:
 
@@ -147,7 +147,9 @@ pip freeze > pip_graspnet_working.txt
 ## Settings to check before using a robot
 
 - In `configs/graspnet_config.yaml`, measure `grasp_max_width`, `finger_width`, and `finger_length` for your gripper.
-- In `configs/camera_config.yaml`, use your own camera intrinsics and hand-eye calibration.
+- `tcp_at_fingertips` in the same file: set it to `true` if your robot's TCP is at the fingertips. With `false`, such a robot grasps up to 4 cm too shallow.
+- `angle_threshold`: grasps tilted further than this are refused.
+- In `configs/camera_config.yaml`, use your own camera intrinsics, hand-eye calibration, and `factor_depth`. A wrong `factor_depth` gives wrong positions with no error.
 - `visualize_grasp: True` in `configs/grasp_planner_config.yaml` shows every grasp and waits until you close the window. Keep it on for your first runs.
 
 ## Common problems

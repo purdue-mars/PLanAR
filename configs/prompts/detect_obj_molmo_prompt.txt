@@ -1,0 +1,22 @@
+Analyze this image and point to {object}. For each object, provide a bounding box by specifying pixel coordinates. Return your response as a JSON object in the following format:
+
+{{
+  "objects": [
+    {{
+      "label": object 1 name,
+      "center_point": [x, y],
+      "bounding_box": [x_min, y_min, x_max, y_max]
+    }},
+    {{
+      "label": object 2 name,
+      "center_point": [x, y],
+      "bounding_box": [x_min, y_min, x_max, y_max]
+    }}
+  ]
+}}
+
+Rules:
+- Only detect {object}
+- Provide accurate bounding box coordinates
+- Include center point coordinates
+- Output only the JSON object, no extra text

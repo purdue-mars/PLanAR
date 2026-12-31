@@ -60,12 +60,8 @@ class ActionChecker:
             if inline_key in self.cfg:
                 self.prompts[key] = self.cfg[inline_key]
                 continue
-            fp = resolve_repo_path(path, must_exist=False)
-            if fp.exists():
-                self.prompts[key] = fp.read_text(encoding="utf-8")
-            else:
-                logger.warning("Prompt file not found (%s); using empty prompt.", fp)
-                self.prompts[key] = ""
+            fp = resolve_repo_path(path, must_exist=True)
+            self.prompts[key] = fp.read_text(encoding="utf-8")
 
         # Setup output directory
         base_output_dir = self.cfg.get("output_dir", "output/action_checker")

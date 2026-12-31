@@ -29,7 +29,7 @@ RealSense:
     - [641.2626953125, 0.0, 631.989501953125]
     - [0.0, 640.4525146484375, 351.1443176269531]
     - [0.0, 0.0, 1.0]
-  factor_depth: 10000.0
+  factor_depth: 10000.0  # D405. Use 1000.0 for a D435 or D435i.
   width: 1280
   height: 720
   handeye_calibration:

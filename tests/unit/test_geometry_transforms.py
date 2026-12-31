@@ -204,6 +204,11 @@ def test_pixel_outside_depth_image_is_rejected():
         pixel_to_camera_point([-1, 240], depth_image, _pinhole_intrinsics())
 
 
+def test_pixel_without_depth_is_rejected():
+    with pytest.raises(ValueError, match="No depth"):
+        pixel_to_camera_point([1, 1], np.zeros((4, 4)), _pinhole_intrinsics())
+
+
 def test_non_positive_factor_depth_is_rejected():
     depth_image = np.zeros((480, 640), dtype=np.uint16)
 

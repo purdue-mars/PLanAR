@@ -1,8 +1,9 @@
-import glob
 import json
 import logging
 import os
 import re
+import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -74,19 +75,17 @@ class TaskParser:
             if self.prompt_use_pddl_template_inline:
                 self.prompt_template = self.prompt_use_pddl_template_inline
             else:
-                self.prompt_template = self._read_text_or_default(
-                    self.prompt_use_pddl_path,
-                    default_template="{task_description}",
-                )
+                self.prompt_template = resolve_repo_path(
+                    self.prompt_use_pddl_path, must_exist=True
+                ).read_text(encoding="utf-8")
             self._load_pddl_files()
         else:
             if self.prompt_template_inline:
                 self.prompt_template = self.prompt_template_inline
             else:
-                self.prompt_template = self._read_text_or_default(
-                    self.prompt_path,
-                    default_template="{task_description}",
-                )
+                self.prompt_template = resolve_repo_path(
+                    self.prompt_path, must_exist=True
+                ).read_text(encoding="utf-8")
 
         logger.info("TaskParser initialized. Use PDDL mode: %s", self.use_pddl)
         logger.info("Output directory: %s", self.session_output_dir)
@@ -101,14 +100,6 @@ class TaskParser:
         with cfg_file.open("r", encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
 
-    @classmethod
-    def _read_text_or_default(cls, p: str, default_template: str) -> str:
-        fp = resolve_repo_path(p, must_exist=False)
-        if fp.exists():
-            return fp.read_text(encoding="utf-8")
-        logger.warning("Prompt file not found (%s); using default template.", fp)
-        return default_template
-
     def _get_action_info(self, action_str: str, domain_content: str) -> Dict:
         """Extract precondition and effect for a given action from domain content."""
         cleaned = action_str.strip().strip("()")
@@ -121,15 +112,30 @@ class TaskParser:
         params = parts[1:] if len(parts) > 1 else []
 
         # Regex to find action definition
-        pattern = rf":action\s+{action_name}.*?:precondition\s+(.*?):effect\s+(.*?)(?=\(:action|\Z)"
+        pattern = (
+            rf":action\s+{re.escape(action_name)}\s+:parameters\s*\((.*?)\)"
+            r"\s*:precondition\s+(.*?):effect\s+(.*?)(?=\(:action|\Z)"
+        )
         action_match = re.search(pattern, domain_content, re.DOTALL)
+
+        if not action_match:
+            logger.warning("Action %s is not defined in the domain.", action_name)
+            return {"action": action_str}
+
+        # The checker sees real object names instead of ?obj.
+        values = dict(zip(re.findall(r"\?[\w-]+", action_match.group(1)), params))
+
+        def ground(text: str) -> str:
+            return re.sub(
+                r"\?[\w-]+", lambda m: values.get(m.group(), m.group()), text.strip()
+            )
 
         return {
             "action": action_str,
             "action_name": action_name,
             "parameters": params,
-            "precondition": action_match.group(1).strip(),
-            "effect": action_match.group(2).strip(),
+            "precondition": ground(action_match.group(2)),
+            "effect": ground(action_match.group(3)),
         }
 
     def _get_goal_info(self, problem_content: str) -> List[str]:
@@ -212,12 +218,16 @@ class TaskParser:
             and result.get("problem_pddl")
         ):
             logger.info("PDDL mode: solving with Fast Downward...")
-            action_sequence = self._solve_with_fast_downward(
-                result.get("updated_domain"), result.get("problem_pddl")
-            )
-            if not action_sequence:
-                logger.warning(
-                    "Fast Downward failed to find a plan, using original action sequence from VLM."
+            planner = resolve_repo_path(self.fast_downward_path)
+            if planner.exists():
+                action_sequence = self._solve_with_fast_downward(
+                    planner, result["updated_domain"], result["problem_pddl"]
+                )
+            elif action_sequence:
+                logger.warning("%s not found; using the VLM's own plan.", planner)
+            else:
+                raise RuntimeError(
+                    f"{planner} not found. Install Fast Downward (see README.md)."
                 )
             elapsed = time.time() - start_time
 
@@ -259,55 +269,38 @@ class TaskParser:
         return task_plan
 
     def _solve_with_fast_downward(
-        self, domain_content: str, problem_content: str
+        self, planner: Path, domain_content: str, problem_content: str
     ) -> List[str]:
-        domain_file = os.path.join(self.session_output_dir, "domain.pddl")
-        problem_file = os.path.join(self.session_output_dir, "problem.pddl")
-        plan_file = os.path.join(self.session_output_dir, "plan.sol")
-
-        with open(domain_file, "w") as f:
-            f.write(domain_content)
-        with open(problem_file, "w") as f:
-            f.write(problem_content)
+        """Return the shortest plan found, or an empty list."""
+        output_dir = Path(self.session_output_dir)
+        domain_file = output_dir / "domain.pddl"
+        problem_file = output_dir / "problem.pddl"
+        plan_file = output_dir / "plan.sol"
+        domain_file.write_text(domain_content, encoding="utf-8")
+        problem_file.write_text(problem_content, encoding="utf-8")
+        for old_plan in output_dir.glob("plan.sol*"):
+            old_plan.unlink()  # a replan must not pick up the previous plan
 
         logger.info("Running Fast Downward planner...")
-        os.system(
-            f"python {self.fast_downward_path} "
-            f"--alias {self.fast_downward_alias} "
-            f"--search-time-limit {self.time_limit} "
-            f"--plan-file {plan_file} "
-            f"{domain_file} {problem_file}"
-        )
+        command = [sys.executable, planner, "--alias", self.fast_downward_alias]
+        command += ["--search-time-limit", str(self.time_limit)]
+        command += ["--plan-file", plan_file, domain_file, problem_file]
+        completed = subprocess.run([str(part) for part in command])
 
-        best_plan = []
-        best_cost = float("inf")
-        for fn in glob.glob(f"{plan_file}.*"):
-            with open(fn, "r") as f:
-                lines = f.readlines()
-                if lines:
-                    actions = [
-                        line.strip()
-                        for line in lines[:-1]
-                        if line.strip() and not line.startswith(";")
-                    ]
-                    try:
-                        cost = (
-                            int(lines[-1].split("=")[-1].strip())
-                            if "cost" in lines[-1]
-                            else len(actions)
-                        )
-                        if cost < best_cost:
-                            best_cost = cost
-                            best_plan = actions
-                    except Exception:
-                        if not best_plan:
-                            best_plan = actions
-
-        if best_plan:
-            logger.info(f"Found plan with {len(best_plan)} actions (cost: {best_cost})")
-        else:
-            logger.warning("No plan found")
-
+        # shortcut: shortest = cheapest, add costs if a domain defines action costs
+        plans = [
+            [
+                line.strip()
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith(";")
+            ]
+            for path in output_dir.glob("plan.sol*")
+        ]
+        if not plans:
+            logger.warning("No plan found (exit code %s)", completed.returncode)
+            return []
+        best_plan = min(plans, key=len)
+        logger.info("Found plan with %d actions", len(best_plan))
         return best_plan
 
     def save_results(
@@ -319,7 +312,8 @@ class TaskParser:
         logger.info(f"Task plan metadata saved to {json_path}")
 
         txt_path = os.path.join(self.session_output_dir, "action_sequence.txt")
-        task_plan.save_to_file(txt_path)
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.writelines(f"{action}\n" for action in task_plan.action_sequence)
 
         if self.use_pddl:
             if task_plan.updated_domain:
